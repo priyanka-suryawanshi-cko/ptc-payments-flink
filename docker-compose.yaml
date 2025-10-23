@@ -1,0 +1,62 @@
+version: '3'
+services:
+  jobmanager:
+    build:
+      context: docker/
+      dockerfile: Dockerfile
+    hostname: "jobmanager"
+    expose:
+      - "6123"
+    ports:
+      - "8082:8081"
+      - "8789:8789"
+      - "9249:9249"
+    command: jobmanager
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - AWS_PROFILE=default
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=eu-west-1
+      - AWS_REGION=eu-west-1
+      - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN}
+      - |
+        FLINK_PROPERTIES=
+        classloader.check-leaked-classloader: false
+    volumes:
+      - ./data:/tmp/data
+      - ~/.aws/credentials:/root/.aws/credentials
+      - ./src/:/mnt/flink/
+      - ./docker/flink/files/:/opt/flink/jobs/
+
+  taskmanager:
+    build:
+      context: docker/
+      dockerfile: Dockerfile
+    deploy:
+      mode: replicated
+      replicas: 2
+    expose:
+      - "6121"
+      - "6122"
+      - "9249"
+    depends_on:
+      - jobmanager
+    command: taskmanager
+    volumes:
+      - ./data:/tmp/data
+      - ~/.aws/credentials:/root/.aws/credentials
+      - ./docker/flink/files/:/opt/flink/jobs/
+    links:
+      - jobmanager:jobmanager
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - AWS_PROFILE=default
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=eu-west-1
+      - AWS_REGION=eu-west-1
+      - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN}
+      - |
+        FLINK_PROPERTIES=
+        classloader.check-leaked-classloader: false

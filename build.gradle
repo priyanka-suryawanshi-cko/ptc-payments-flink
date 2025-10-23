@@ -1,0 +1,181 @@
+
+plugins {
+    id 'java'
+    id 'application'
+    // shadow plugin to produce fat JARs
+    id 'com.github.johnrengelman.shadow' version '7.1.2'
+    id "com.google.protobuf" version "0.9.4"
+    id "de.undercouch.download" version "5.6.0"
+}
+// artifact properties
+group = 'com.checkout.task'
+version = '0.1-SNAPSHOT'
+mainClassName = 'com.checkout.task.Pipeline'
+description = """Flink Stream Task"""
+ext {
+    javaVersion = JavaVersion.VERSION_11
+    flinkMajorVersion = '1.20'
+    flinkVersion = "${flinkMajorVersion}.0"
+    flinkKafkaConnVersion ='3.4.0'
+    scalaBinaryVersion = '_2.12'
+    slf4jVersion = '1.7.36'
+    log4jVersion = '2.17.1'
+    junitVersion = '5.9.1'
+    lombokVersion = '1.18.28'
+    protobufVersion = '3.25.3'
+}
+sourceCompatibility = javaVersion
+targetCompatibility = javaVersion
+tasks.withType(JavaCompile) {
+    options.encoding = 'UTF-8'
+}
+applicationDefaultJvmArgs = ["-Dlog4j.configurationFile=log4j2.properties"]
+def codeartifactToken = "aws codeartifact get-authorization-token --domain cko-dp --domain-owner 791259062566 --query authorizationToken --output text --region eu-west-1".execute().text
+
+repositories {
+    mavenCentral()
+    maven {
+        url "https://repository.apache.org/content/repositories/snapshots"
+        mavenContent {
+            snapshotsOnly()
+        }
+    }
+    maven {
+        url 'https://cko-dp-791259062566.d.codeartifact.eu-west-1.amazonaws.com/maven/cko-gradle/'
+        credentials {
+            username "aws"
+            password codeartifactToken
+        }
+    }
+}
+// NOTE: We cannot use "compileOnly" or "shadow" configurations since then we could not run code
+// in the IDE or with "gradle run". We also cannot exclude transitive dependencies from the
+// shadowJar yet (see https://github.com/johnrengelman/shadow/issues/159).
+// -> Explicitly define the // libraries we want to be included in the "flinkShadowJar" configuration!
+configurations {
+    flinkShadowJar // dependencies which go into the shadowJar
+    // always exclude these (also from transitive dependencies) since they are provided by Flink
+    flinkShadowJar.exclude group: 'org.apache.flink', module: 'force-shading'
+    flinkShadowJar.exclude group: 'com.google.code.findbugs', module: 'jsr305'
+    flinkShadowJar.exclude group: 'org.slf4j'
+    flinkShadowJar.exclude group: 'org.apache.logging.log4j'
+    flinkShadowJar.exclude group: 'org.apache.kafka'
+    flinkShadowJar.exclude group: 'software.amazon.msk'
+    flinkShadowJar.exclude group: 'software.amazon.awssdk'
+
+}
+// declare the dependencies for your production and test code
+dependencies {
+    // --------------------------------------------------------------
+    // Compile-time dependencies that should NOT be part of the
+    // shadow (uber) jar and are provided in the lib folder of Flink
+    // --------------------------------------------------------------
+    protobuf "com.google.protobuf:protobuf-java:${protobufVersion}"
+
+    implementation "org.apache.flink:flink-streaming-java:${flinkVersion}"
+    implementation "org.apache.flink:flink-java:${flinkVersion}"
+    implementation "org.apache.flink:flink-clients:${flinkVersion}"
+    implementation "org.apache.flink:flink-table-api-java:${flinkVersion}"
+    implementation "org.apache.flink:flink-table-runtime:${flinkVersion}"
+    implementation "org.apache.flink:flink-json:${flinkVersion}"
+    implementation "org.apache.flink:flink-table-planner_2.12:${flinkVersion}"
+    implementation "org.apache.flink:flink-connector-files:${flinkVersion}"
+
+    compileOnly 'org.apache.kafka:kafka-clients:3.5.1'
+    compileOnly 'software.amazon.msk:aws-msk-iam-auth:1.1.9'
+    compileOnly 'software.amazon.awssdk:bundle:2.20.145'
+
+    flinkShadowJar "cko.dp:cko-proto-format-shadowed:1.0.2"
+    flinkShadowJar "com.google.protobuf:protobuf-java:${protobufVersion}"
+    flinkShadowJar "com.google.protobuf:protobuf-java-util:${protobufVersion}"
+
+    compileOnly "org.projectlombok:lombok:${lombokVersion}"
+    annotationProcessor "org.projectlombok:lombok:${lombokVersion}"
+
+    testCompileOnly "org.projectlombok:lombok:${lombokVersion}"
+    testAnnotationProcessor "org.projectlombok:lombok:${lombokVersion}"
+
+    // --------------------------------------------------------------
+    // Dependencies that should be part of the shadow jar, e.g.
+    // connectors. These must be in the flinkShadowJar configuration!
+    // --------------------------------------------------------------
+    flinkShadowJar "org.apache.flink:flink-connector-kafka:${flinkKafkaConnVersion}-${flinkMajorVersion}"
+    // We'd add iceberg here
+    runtimeOnly "org.apache.logging.log4j:log4j-slf4j-impl:${log4jVersion}"
+    runtimeOnly "org.apache.logging.log4j:log4j-api:${log4jVersion}"
+    runtimeOnly "org.apache.logging.log4j:log4j-core:${log4jVersion}"
+
+    testImplementation platform("org.junit:junit-bom:${junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation "org.apache.flink:flink-test-utils:${flinkVersion}"
+
+}
+// make compileOnly dependencies available for tests:
+sourceSets {
+    main.compileClasspath += configurations.flinkShadowJar
+    main.runtimeClasspath += configurations.flinkShadowJar
+    test.compileClasspath += configurations.flinkShadowJar
+    test.runtimeClasspath += configurations.flinkShadowJar
+    javadoc.classpath += configurations.flinkShadowJar
+    main {
+        proto {
+            // In addition to the default 'src/main/proto'
+            srcDir 'src/main/schemas/proto'
+        }
+    }
+    test {
+        proto {
+            // In addition to the default 'src/test/proto'
+            srcDir 'src/test/protocolbuffers'
+        }
+    }
+}
+
+tasks.register('downloadProtoDependancy', Download) {
+    src([
+            'https://schemas.cko-dev.ckotech.co/subjects/meta.proto/versions/-1/schema',
+            'https://schemas.cko-dev.ckotech.co/subjects/cko.proto/versions/-1/schema'
+    ])
+    dest 'src/test/proto/'
+    eachFile { f ->
+        f.name = f.sourceURL.path.split('/')[2]
+    }
+    acceptAnyCertificate true
+    overwrite true
+    onlyIfModified true
+}
+
+generateProto.dependsOn(downloadProtoDependancy)
+generateTestProto.dependsOn(downloadProtoDependancy)
+processResources.dependsOn(downloadProtoDependancy)
+
+protobuf {
+    protoc {
+        // Download from repositories
+        artifact = "com.google.protobuf:protoc:${protobufVersion}"
+    }
+    generateProtoTasks {
+        all().configureEach { task ->
+            task.generateDescriptorSet = true
+            task.descriptorSetOptions.includeSourceInfo = true
+        }
+    }
+}
+
+
+run.classpath = sourceSets.main.runtimeClasspath
+
+jar {
+    manifest {
+        attributes 'Built-By': System.getProperty('user.name'),
+                'Build-Jdk': System.getProperty('java.version')
+    }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+shadowJar {
+    configurations = [project.configurations.flinkShadowJar]
+}

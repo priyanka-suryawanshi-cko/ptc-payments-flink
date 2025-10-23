@@ -1,0 +1,17 @@
+name: Build PROD
+
+on:
+  release:
+    types: [ created ]
+
+jobs:
+  build:
+    name: Build [PROD]
+    uses: cko-data-platform/cdp-cicd-lib/.github/workflows/flink-build.yaml@v2.1.11
+    with:
+      runner-name: ${{ github.repository_owner }}-default-runners-github-runners
+      build-language: ${LANGUAGE}
+      namespace: ${TEAM}
+      env: prod
+      docker-path: ./docker
+    secrets: inherit
